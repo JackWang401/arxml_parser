@@ -1,0 +1,1056 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>AUTOSAR Signal Flow Viewer</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      color: #17202a;
+      background: #f4f7fa;
+    }
+    header {
+      height: 56px;
+      padding: 12px 18px;
+      background: #102a43;
+      color: white;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+    h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    .shell {
+      display: grid;
+      grid-template-columns: 340px minmax(0, 1fr);
+      height: calc(100vh - 56px);
+      min-height: 640px;
+    }
+    aside {
+      border-right: 1px solid #cfd9e4;
+      background: white;
+      padding: 16px;
+      overflow: auto;
+    }
+    main {
+      min-width: 0;
+      display: grid;
+      grid-template-rows: auto minmax(320px, 1fr) minmax(180px, 35%);
+      gap: 12px;
+      padding: 14px;
+      overflow: hidden;
+    }
+    label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px; color: #334e68; }
+    input, button {
+      width: 100%;
+      min-height: 34px;
+      border: 1px solid #bcccdc;
+      border-radius: 6px;
+      background: white;
+      color: #102a43;
+      font-size: 13px;
+      padding: 7px 9px;
+    }
+    button {
+      cursor: pointer;
+      border-color: #1f77b4;
+      background: #1f77b4;
+      color: white;
+      font-weight: 700;
+    }
+    .control { margin-bottom: 14px; }
+    .quick-list { display: grid; gap: 6px; margin-top: 8px; }
+    .quick-list button {
+      min-height: 30px;
+      text-align: left;
+      border-color: #d8e0e8;
+      background: #f7fafc;
+      color: #243b53;
+      font-weight: 400;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .quick-list button:hover { border-color: #1f77b4; color: #0b5b91; }
+    .selected-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-height: 32px;
+      padding: 8px;
+      border: 1px solid #d8e0e8;
+      border-radius: 6px;
+      background: #f7fafc;
+    }
+    .signal-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      padding: 4px 7px;
+      border: 1px solid #9fb3c8;
+      border-radius: 999px;
+      background: #e6f0fb;
+      color: #102a43;
+      font-size: 12px;
+    }
+    .signal-chip span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .signal-chip button {
+      width: 18px;
+      min-height: 18px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: #9fb3c8;
+      color: #102a43;
+      line-height: 18px;
+      font-size: 12px;
+    }
+    .secondary-button {
+      border-color: #bcccdc;
+      background: #f7fafc;
+      color: #243b53;
+    }
+    .hint { color: #627d98; font-size: 12px; line-height: 1.45; margin-top: 10px; }
+    .summary { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 10px; }
+    .metric {
+      background: white;
+      border: 1px solid #d8e0e8;
+      border-radius: 6px;
+      padding: 10px 12px;
+      min-width: 0;
+    }
+    .metric span { display: block; font-size: 11px; color: #627d98; margin-bottom: 3px; }
+    .metric strong { display: block; font-size: 19px; color: #102a43; overflow: hidden; text-overflow: ellipsis; }
+    .graph {
+      position: relative;
+      min-height: 0;
+      background: white;
+      border: 1px solid #d8e0e8;
+      border-radius: 6px;
+      overflow: hidden;
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+    }
+    .graph:active { cursor: grabbing; }
+    svg { display: block; width: 100%; height: 100%; min-height: 320px; }
+    .zoom-help {
+      position: absolute;
+      right: 10px;
+      top: 10px;
+      background: rgba(255, 255, 255, 0.88);
+      border: 1px solid #d8e0e8;
+      border-radius: 6px;
+      color: #627d98;
+      font-size: 11px;
+      padding: 5px 8px;
+      pointer-events: none;
+    }
+    .node rect { fill: #eef5ff; stroke: #47709c; stroke-width: 1.2; rx: 5; }
+    .node text { fill: #102a43; font-size: 12px; font-weight: 700; }
+    .edge { stroke: #657786; stroke-opacity: 0.62; fill: none; }
+    .edge-label { fill: #334e68; font-size: 10px; }
+    .node, .edge, .edge-label { cursor: help; }
+    .tooltip {
+      position: fixed;
+      z-index: 10;
+      max-width: 420px;
+      padding: 9px 11px;
+      border: 1px solid #bcccdc;
+      border-radius: 6px;
+      background: rgba(16, 42, 67, 0.96);
+      color: white;
+      font-size: 12px;
+      line-height: 1.45;
+      box-shadow: 0 8px 24px rgba(16, 42, 67, 0.22);
+      pointer-events: none;
+      white-space: pre-line;
+      display: none;
+    }
+    .empty {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #627d98;
+      font-size: 14px;
+      padding: 18px;
+      text-align: center;
+    }
+    .table-wrap {
+      min-height: 0;
+      overflow: auto;
+      border: 1px solid #d8e0e8;
+      border-radius: 6px;
+      background: white;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border-bottom: 1px solid #e6edf3; padding: 6px 8px; text-align: left; vertical-align: top; }
+    th { position: sticky; top: 0; background: #e9eef4; z-index: 1; }
+    tr:nth-child(even) { background: #f8fafc; }
+    @media (max-width: 900px) {
+      .shell { grid-template-columns: 1fr; height: auto; }
+      aside { border-right: 0; border-bottom: 1px solid #cfd9e4; }
+      main { height: 900px; }
+      .summary { grid-template-columns: repeat(2, minmax(120px, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <header><h1>AUTOSAR Signal Flow Viewer</h1></header>
+  <div class="shell">
+    <aside>
+      <div class="control">
+        <label for="arxmlFile">ARXML File</label>
+        <input id="arxmlFile" type="file" accept=".arxml,.xml">
+      </div>
+      <div class="control">
+        <label for="signalInput">Signal / Data Element</label>
+        <input id="signalInput" list="signalOptions" placeholder="Load ARXML first">
+        <datalist id="signalOptions"></datalist>
+      </div>
+      <div class="control">
+        <button id="addSignal">Add Signal</button>
+      </div>
+      <div class="control">
+        <label>Selected Signals</label>
+        <div id="selectedSignals" class="selected-list"></div>
+      </div>
+      <div class="control">
+        <button id="clearSignals" class="secondary-button">Clear Selected Signals</button>
+      </div>
+      <div class="control">
+        <label for="moduleInput">Module</label>
+        <input id="moduleInput" list="moduleOptions" placeholder="Load ARXML first">
+        <datalist id="moduleOptions"></datalist>
+      </div>
+      <div class="control">
+        <button id="addModule">Add Module</button>
+      </div>
+      <div class="control">
+        <label>Selected Modules</label>
+        <div id="selectedModules" class="selected-list"></div>
+      </div>
+      <div class="control">
+        <button id="clearModules" class="secondary-button">Clear Selected Modules</button>
+      </div>
+      <div class="control">
+        <label>Most Connected Signals</label>
+        <div id="quickSignals" class="quick-list"></div>
+      </div>
+      <div class="control">
+        <label>Most Connected Modules</label>
+        <div id="quickModules" class="quick-list"></div>
+      </div>
+      <p class="hint">
+        Open the ARXML file directly. The browser parses components, ports, connectors, and
+        signal mappings locally; edit this HTML and refresh to test UI changes.
+      </p>
+    </aside>
+    <main>
+      <section class="summary">
+        <div class="metric"><span>Selected Signals</span><strong id="selectedMetric">None</strong></div>
+        <div class="metric"><span>Related Modules</span><strong id="moduleMetric">0</strong></div>
+        <div class="metric"><span>Connections</span><strong id="connectionMetric">0</strong></div>
+        <div class="metric"><span>Available Signals</span><strong id="signalMetric">0</strong></div>
+      </section>
+      <section id="graph" class="graph">
+        <div class="empty">Load an ARXML file, then select a signal.</div>
+      </section>
+      <div id="tooltip" class="tooltip"></div>
+      <section class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Source Component</th><th>Source Port</th><th>Signal/Data Element</th>
+              <th>Target Port</th><th>Target Component</th><th>Connector</th><th>Type</th>
+            </tr>
+          </thead>
+          <tbody id="connectionRows"></tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+  <script>
+    let CONNECTIONS = [];
+    let SIGNALS = [];
+    let TOP_SIGNALS = [];
+    let SIGNAL_COUNTS = {};
+    let MODULES = [];
+    let TOP_MODULES = [];
+    let MODULE_COUNTS = {};
+    let SELECTED_SIGNALS = new Set();
+    let SELECTED_MODULES = new Set();
+    let graphView = null;
+    let panStart = null;
+
+    const arxmlFile = document.getElementById('arxmlFile');
+    const signalInput = document.getElementById('signalInput');
+    const selectedSignalsPane = document.getElementById('selectedSignals');
+    const moduleInput = document.getElementById('moduleInput');
+    const selectedModulesPane = document.getElementById('selectedModules');
+    const graph = document.getElementById('graph');
+    const rowsBody = document.getElementById('connectionRows');
+    const tooltip = document.getElementById('tooltip');
+    const selectedMetric = document.getElementById('selectedMetric');
+    const moduleMetric = document.getElementById('moduleMetric');
+    const connectionMetric = document.getElementById('connectionMetric');
+    const signalMetric = document.getElementById('signalMetric');
+
+    function escapeText(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
+    function splitSignals(value) {
+      return String(value || '').split(',').map((item) => item.trim()).filter(Boolean);
+    }
+
+    function localName(node) {
+      return node?.localName || '';
+    }
+
+    function directChild(element, name) {
+      for (const child of element.children) {
+        if (localName(child) === name) return child;
+      }
+      return null;
+    }
+
+    function directText(element, name) {
+      return directChild(element, name)?.textContent?.trim() || '';
+    }
+
+    function firstDescendant(element, names) {
+      const wanted = new Set(names);
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (node !== element && wanted.has(localName(node))) return node;
+      }
+      return null;
+    }
+
+    function firstDescendantText(element, names) {
+      return firstDescendant(element, names)?.textContent?.trim() || '';
+    }
+
+    function descendantTexts(element, names) {
+      const wanted = new Set(names);
+      const values = [];
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (node !== element && wanted.has(localName(node))) {
+          const text = node.textContent?.trim();
+          if (text) values.push(text);
+        }
+      }
+      return values;
+    }
+
+    function shortFromRef(ref) {
+      return String(ref || '').trim().replace(/\/+$/, '').split('/').pop() || '';
+    }
+
+    function componentPortFromRef(ref) {
+      const parts = String(ref || '').trim().split('/').filter(Boolean);
+      if (parts.length >= 2) return { component: parts[parts.length - 2], port: parts[parts.length - 1] };
+      if (parts.length === 1) return { component: '', port: parts[0] };
+      return { component: '', port: '' };
+    }
+
+    function endpointFromIref(element, preferredPortTags) {
+      const portRef = firstDescendantText(element, preferredPortTags);
+      const contextRef = firstDescendantText(element, ['CONTEXT-COMPONENT-REF']);
+      const resolved = componentPortFromRef(portRef);
+      const contextComponent = shortFromRef(contextRef);
+      return {
+        component: contextComponent || resolved.component || '(unknown)',
+        port: resolved.port || '(unknown)',
+        ref: portRef
+      };
+    }
+
+    function collectElements(doc, names) {
+      const buckets = new Map(names.map((name) => [name, []]));
+      const all = doc.getElementsByTagName('*');
+      for (let index = 0; index < all.length; index += 1) {
+        const name = localName(all[index]);
+        if (buckets.has(name)) buckets.get(name).push(all[index]);
+      }
+      return buckets;
+    }
+
+    function buildPortAndInterfaceIndexes(root) {
+      const ports = new Map();
+      const interfaces = new Map();
+
+      function visit(element, currentPath) {
+        const tag = localName(element);
+        const short = directText(element, 'SHORT-NAME');
+        const elementPath = short ? `${currentPath}/${short}` : currentPath;
+
+        if (tag === 'P-PORT-PROTOTYPE' || tag === 'R-PORT-PROTOTYPE') {
+          const direction = tag.startsWith('P-') ? 'P' : 'R';
+          const interfaceRef = directText(
+            element,
+            direction === 'P' ? 'PROVIDED-INTERFACE-TREF' : 'REQUIRED-INTERFACE-TREF'
+          );
+          ports.set(elementPath, {
+            component: shortFromRef(currentPath),
+            name: short,
+            direction,
+            interfaceRef
+          });
+        }
+
+        if (tag === 'SENDER-RECEIVER-INTERFACE' && short) {
+          const dataElements = [];
+          const dataContainer = directChild(element, 'DATA-ELEMENTS');
+          if (dataContainer) {
+            for (const child of dataContainer.children) {
+              if (localName(child) === 'VARIABLE-DATA-PROTOTYPE') {
+                const dataShort = directText(child, 'SHORT-NAME');
+                if (dataShort) dataElements.push(dataShort);
+              }
+            }
+          }
+          interfaces.set(elementPath, dataElements.length ? dataElements : [short]);
+        }
+
+        for (const child of element.children) visit(child, elementPath);
+      }
+
+      visit(root, '');
+
+      const interfaceByShort = new Map();
+      for (const [path, values] of interfaces.entries()) interfaceByShort.set(shortFromRef(path), values);
+      for (const port of ports.values()) {
+        if (port.interfaceRef && !interfaces.has(port.interfaceRef)) {
+          const byShort = interfaceByShort.get(shortFromRef(port.interfaceRef));
+          if (byShort) interfaces.set(port.interfaceRef, byShort);
+        }
+      }
+
+      return { ports, interfaces };
+    }
+
+    function extractSignalMappings(buckets) {
+      const portToSignals = new Map();
+      const mappingTags = [
+        'SENDER-RECEIVER-TO-SIGNAL-MAPPING',
+        'SENDER-RECEIVER-TO-SIGNAL-GROUP-MAPPING'
+      ];
+
+      for (const tag of mappingTags) {
+        for (const mapping of buckets.get(tag) || []) {
+          const portRef = firstDescendantText(mapping, ['CONTEXT-PORT-REF']);
+          if (!portRef) continue;
+          const signals = portToSignals.get(portRef) || [];
+          const add = (name) => {
+            if (name && !signals.includes(name)) signals.push(name);
+          };
+          descendantTexts(mapping, ['SYSTEM-SIGNAL-REF']).forEach((ref) => add(shortFromRef(ref)));
+          add(shortFromRef(firstDescendantText(mapping, ['SIGNAL-GROUP-REF', 'SYSTEM-SIGNAL-GROUP-REF'])));
+          add(shortFromRef(firstDescendantText(mapping, ['TARGET-DATA-PROTOTYPE-REF'])));
+          portToSignals.set(portRef, signals);
+        }
+      }
+      return portToSignals;
+    }
+
+    function signalsForPort(portRef, ports, portSignals, interfaces) {
+      if (portSignals.has(portRef)) return portSignals.get(portRef);
+      const port = ports.get(portRef);
+      if (port?.interfaceRef) return interfaces.get(port.interfaceRef) || [shortFromRef(port.interfaceRef)];
+      return [shortFromRef(portRef) || '(unknown)'];
+    }
+
+    function connectionRow(connectorType, connector, source, target, signals) {
+      return {
+        source_component: source.component || '(unknown)',
+        source_port: source.port || '(unknown)',
+        signals: signals?.length ? [...new Set(signals)] : ['(unknown)'],
+        target_port: target.port || '(unknown)',
+        target_component: target.component || '(unknown)',
+        connector,
+        connector_type: connectorType
+      };
+    }
+
+    function extractConnections(buckets, ports, portSignals, interfaces) {
+      const rows = [];
+
+      for (const connector of buckets.get('ASSEMBLY-SW-CONNECTOR') || []) {
+        const provider = firstDescendant(connector, ['PROVIDER-IREF']);
+        const requester = firstDescendant(connector, ['REQUESTER-IREF']);
+        if (!provider || !requester) continue;
+        const source = endpointFromIref(provider, ['TARGET-P-PORT-REF']);
+        const target = endpointFromIref(requester, ['TARGET-R-PORT-REF']);
+        let signals = signalsForPort(source.ref, ports, portSignals, interfaces);
+        if (!signals.length) signals = signalsForPort(target.ref, ports, portSignals, interfaces);
+        rows.push(connectionRow(
+          'ASSEMBLY-SW-CONNECTOR',
+          directText(connector, 'SHORT-NAME'),
+          source,
+          target,
+          signals
+        ));
+      }
+
+      for (const connector of buckets.get('DELEGATION-SW-CONNECTOR') || []) {
+        const inner = firstDescendant(connector, ['INNER-PORT-IREF']);
+        const outerRef = firstDescendantText(connector, ['OUTER-PORT-REF']);
+        if (!inner || !outerRef) continue;
+        const innerIsProvider = Boolean(firstDescendant(inner, ['TARGET-P-PORT-REF']));
+        const innerEndpoint = endpointFromIref(
+          inner,
+          innerIsProvider ? ['TARGET-P-PORT-REF'] : ['TARGET-R-PORT-REF']
+        );
+        const outer = componentPortFromRef(outerRef);
+        const outerEndpoint = { component: outer.component || 'CompositionBoundary', port: outer.port, ref: outerRef };
+        const source = innerIsProvider ? innerEndpoint : outerEndpoint;
+        const target = innerIsProvider ? outerEndpoint : innerEndpoint;
+        rows.push(connectionRow(
+          'DELEGATION-SW-CONNECTOR',
+          directText(connector, 'SHORT-NAME'),
+          source,
+          target,
+          signalsForPort(innerEndpoint.ref, ports, portSignals, interfaces)
+        ));
+      }
+
+      return rows;
+    }
+
+    async function loadConnectionsFromArxml(file) {
+      graph.innerHTML = '<div class="empty">Reading ARXML file...</div>';
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const text = await file.text();
+      graph.innerHTML = '<div class="empty">Parsing XML. Large ARXML files can take a moment...</div>';
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const doc = new DOMParser().parseFromString(text, 'application/xml');
+      const parserError = doc.getElementsByTagName('parsererror')[0];
+      if (parserError) throw new Error(parserError.textContent || 'Failed to parse ARXML.');
+
+      graph.innerHTML = '<div class="empty">Resolving AUTOSAR ports, signal mappings, and connectors...</div>';
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const buckets = collectElements(doc, [
+        'ASSEMBLY-SW-CONNECTOR',
+        'DELEGATION-SW-CONNECTOR',
+        'SENDER-RECEIVER-TO-SIGNAL-MAPPING',
+        'SENDER-RECEIVER-TO-SIGNAL-GROUP-MAPPING'
+      ]);
+      const { ports, interfaces } = buildPortAndInterfaceIndexes(doc.documentElement);
+      const portSignals = extractSignalMappings(buckets);
+      CONNECTIONS = extractConnections(buckets, ports, portSignals, interfaces);
+      if (!CONNECTIONS.length) throw new Error('No ASSEMBLY-SW-CONNECTOR or DELEGATION-SW-CONNECTOR entries found.');
+
+      rebuildSignalIndex();
+      rebuildModuleIndex();
+      buildSignalControls();
+      buildModuleControls();
+      SELECTED_SIGNALS = new Set();
+      SELECTED_MODULES = new Set();
+      renderSelectedSignalChips();
+      renderSelectedModuleChips();
+      selectedMetric.textContent = 'None';
+      moduleMetric.textContent = '0';
+      connectionMetric.textContent = '0';
+      rowsBody.innerHTML = '';
+      graph.innerHTML = '<div class="empty">Select a signal from the left pane.</div>';
+    }
+
+    function rebuildSignalIndex() {
+      const counts = new Map();
+      for (const row of CONNECTIONS) {
+        for (const signal of row.signals) counts.set(signal, (counts.get(signal) || 0) + 1);
+      }
+      SIGNALS = [...counts.keys()].sort();
+      TOP_SIGNALS = [...counts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 40)
+        .map(([signal]) => signal);
+      SIGNAL_COUNTS = Object.fromEntries(counts);
+      signalMetric.textContent = SIGNALS.length;
+    }
+
+    function rebuildModuleIndex() {
+      const counts = new Map();
+      for (const row of CONNECTIONS) {
+        counts.set(row.source_component, (counts.get(row.source_component) || 0) + 1);
+        counts.set(row.target_component, (counts.get(row.target_component) || 0) + 1);
+      }
+      MODULES = [...counts.keys()].sort();
+      TOP_MODULES = [...counts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 40)
+        .map(([module]) => module);
+      MODULE_COUNTS = Object.fromEntries(counts);
+    }
+
+    function buildSignalControls() {
+      const options = document.getElementById('signalOptions');
+      options.innerHTML = SIGNALS.map((signal) => `<option value="${escapeText(signal)}"></option>`).join('');
+      signalInput.placeholder = SIGNALS.length ? 'Type or select a signal' : 'Load ARXML first';
+      const quick = document.getElementById('quickSignals');
+      quick.innerHTML = TOP_SIGNALS.map((signal) =>
+        `<button type="button" title="${escapeText(signal)}">${escapeText(signal)} (${SIGNAL_COUNTS[signal]})</button>`
+      ).join('');
+      quick.querySelectorAll('button').forEach((button, index) => {
+        button.addEventListener('click', () => {
+          addSignal(TOP_SIGNALS[index]);
+        });
+      });
+    }
+
+    function buildModuleControls() {
+      const options = document.getElementById('moduleOptions');
+      options.innerHTML = MODULES.map((module) => `<option value="${escapeText(module)}"></option>`).join('');
+      moduleInput.placeholder = MODULES.length ? 'Type or select a module' : 'Load ARXML first';
+      const quick = document.getElementById('quickModules');
+      quick.innerHTML = TOP_MODULES.map((module) =>
+        `<button type="button" title="${escapeText(module)}">${escapeText(module)} (${MODULE_COUNTS[module]})</button>`
+      ).join('');
+      quick.querySelectorAll('button').forEach((button, index) => {
+        button.addEventListener('click', () => {
+          addModule(TOP_MODULES[index]);
+        });
+      });
+    }
+
+    function renderSelectedSignalChips() {
+      const signals = [...SELECTED_SIGNALS].sort();
+      selectedSignalsPane.innerHTML = signals.length
+        ? signals.map((signal) => `
+          <span class="signal-chip" title="${escapeText(signal)}">
+            <span>${escapeText(signal)}</span>
+            <button type="button" data-signal="${escapeText(signal)}">x</button>
+          </span>`).join('')
+        : '<span class="hint">No signals selected.</span>';
+      selectedSignalsPane.querySelectorAll('button[data-signal]').forEach((button) => {
+        button.addEventListener('click', () => {
+          SELECTED_SIGNALS.delete(button.dataset.signal);
+          renderSelectedSignalChips();
+          renderSelectedSignals();
+        });
+      });
+    }
+
+    function renderSelectedModuleChips() {
+      const modules = [...SELECTED_MODULES].sort();
+      selectedModulesPane.innerHTML = modules.length
+        ? modules.map((module) => `
+          <span class="signal-chip" title="${escapeText(module)}">
+            <span>${escapeText(module)}</span>
+            <button type="button" data-module="${escapeText(module)}">x</button>
+          </span>`).join('')
+        : '<span class="hint">No modules selected.</span>';
+      selectedModulesPane.querySelectorAll('button[data-module]').forEach((button) => {
+        button.addEventListener('click', () => {
+          SELECTED_MODULES.delete(button.dataset.module);
+          renderSelectedModuleChips();
+          renderSelectedSignals();
+        });
+      });
+    }
+
+    function addSignal(signal) {
+      const normalized = String(signal || '').trim();
+      if (!normalized) return;
+      if (!SIGNALS.includes(normalized)) {
+        graph.innerHTML = `<div class="empty">Signal not found: ${escapeText(normalized)}</div>`;
+        return;
+      }
+      SELECTED_SIGNALS.add(normalized);
+      signalInput.value = '';
+      renderSelectedSignalChips();
+      renderSelectedSignals();
+    }
+
+    function addModule(module) {
+      const normalized = String(module || '').trim();
+      if (!normalized) return;
+      if (!MODULES.includes(normalized)) {
+        graph.innerHTML = `<div class="empty">Module not found: ${escapeText(normalized)}</div>`;
+        return;
+      }
+      SELECTED_MODULES.add(normalized);
+      moduleInput.value = '';
+      renderSelectedModuleChips();
+      renderSelectedSignals();
+    }
+
+    function matchingSignals(row, selectedSignals) {
+      return row.signals.filter((signal) => selectedSignals.has(signal));
+    }
+
+    function rowsForSelection(selectedSignals, selectedModules) {
+      return CONNECTIONS.filter((row) => {
+        const signalMatch = !selectedSignals.size || matchingSignals(row, selectedSignals).length;
+        const moduleMatch = !selectedModules.size
+          || selectedModules.has(row.source_component)
+          || selectedModules.has(row.target_component);
+        return signalMatch && moduleMatch;
+      });
+    }
+
+    function summarizeEdges(rows) {
+      const edgeMap = new Map();
+      for (const row of rows) {
+        const key = `${row.source_component}\u0000${row.target_component}`;
+        if (!edgeMap.has(key)) {
+          edgeMap.set(key, {
+            source: row.source_component,
+            target: row.target_component,
+            count: 0,
+            ports: new Set(),
+            signals: new Set(),
+            connectors: new Set(),
+            connectorTypes: new Set()
+          });
+        }
+        const edge = edgeMap.get(key);
+        edge.count += 1;
+        edge.ports.add(`${row.source_port} -> ${row.target_port}`);
+        row.matchedSignals.forEach((signal) => edge.signals.add(signal));
+        edge.connectors.add(row.connector || '(unnamed connector)');
+        edge.connectorTypes.add(row.connector_type || '(unknown type)');
+      }
+      return [...edgeMap.values()];
+    }
+
+    function summarizeModules(rows) {
+      const modules = new Map();
+      function ensure(name) {
+        if (!modules.has(name)) {
+          modules.set(name, {
+            name,
+            provided: 0,
+            required: 0,
+            sourcePorts: new Set(),
+            targetPorts: new Set(),
+            signals: new Set(),
+            peersOut: new Set(),
+            peersIn: new Set(),
+            connectors: new Set()
+          });
+        }
+        return modules.get(name);
+      }
+      for (const row of rows) {
+        const source = ensure(row.source_component);
+        const target = ensure(row.target_component);
+        source.provided += 1;
+        target.required += 1;
+        source.sourcePorts.add(row.source_port);
+        target.targetPorts.add(row.target_port);
+        row.matchedSignals.forEach((signal) => {
+          source.signals.add(signal);
+          target.signals.add(signal);
+        });
+        source.peersOut.add(row.target_component);
+        target.peersIn.add(row.source_component);
+        source.connectors.add(row.connector || '(unnamed connector)');
+        target.connectors.add(row.connector || '(unnamed connector)');
+      }
+      return modules;
+    }
+
+    function limitedList(values, limit = 8) {
+      const list = [...values].filter(Boolean).sort();
+      const shown = list.slice(0, limit);
+      const suffix = list.length > limit ? `\n  ... ${list.length - limit} more` : '';
+      return shown.length ? `  ${shown.join('\n  ')}${suffix}` : '  none';
+    }
+
+    function selectionLabel(selectedSignals) {
+      const signals = [...selectedSignals].sort();
+      if (!signals.length) return 'None';
+      if (signals.length <= 3) return signals.join(', ');
+      return `${signals.slice(0, 3).join(', ')} +${signals.length - 3} more`;
+    }
+
+    function edgeExplanation(edge) {
+      return [
+        `Signals: ${[...edge.signals].sort().join(', ')}`,
+        `Direction: ${edge.source} -> ${edge.target}`,
+        `Connector rows: ${edge.count}`,
+        `Connector type(s): ${[...edge.connectorTypes].join(', ')}`,
+        'Ports:',
+        limitedList(edge.ports),
+        'Connectors:',
+        limitedList(edge.connectors)
+      ].join('\n');
+    }
+
+    function moduleExplanation(module) {
+      return [
+        `Module: ${module.name}`,
+        `Signals: ${[...module.signals].sort().join(', ')}`,
+        `As source/provider: ${module.provided} connector row(s)`,
+        `As target/receiver: ${module.required} connector row(s)`,
+        'Provided/source ports:',
+        limitedList(module.sourcePorts),
+        'Required/target ports:',
+        limitedList(module.targetPorts),
+        'Sends to:',
+        limitedList(module.peersOut),
+        'Receives from:',
+        limitedList(module.peersIn)
+      ].join('\n');
+    }
+
+    function layoutNodes(rows) {
+      const sourceCounts = new Map();
+      const targetCounts = new Map();
+      for (const row of rows) {
+        sourceCounts.set(row.source_component, (sourceCounts.get(row.source_component) || 0) + 1);
+        targetCounts.set(row.target_component, (targetCounts.get(row.target_component) || 0) + 1);
+      }
+      const names = [...new Set([...sourceCounts.keys(), ...targetCounts.keys()])].sort();
+      const left = names.filter((name) => !targetCounts.has(name));
+      const middle = names.filter((name) => sourceCounts.has(name) && targetCounts.has(name));
+      const right = names.filter((name) => !sourceCounts.has(name));
+      const columns = [
+        { x: 160, nodes: left },
+        { x: 470, nodes: middle },
+        { x: 780, nodes: right }
+      ];
+      const positions = new Map();
+      let maxRows = 1;
+      for (const column of columns) maxRows = Math.max(maxRows, column.nodes.length);
+      const height = Math.max(360, maxRows * 54 + 80);
+      for (const column of columns) {
+        const gap = height / ((column.nodes.length || 1) + 1);
+        column.nodes.forEach((name, index) => {
+          positions.set(name, { x: column.x, y: gap * (index + 1) });
+        });
+      }
+      return { positions, height };
+    }
+
+    function renderGraph(rows) {
+      if (!rows.length) {
+        graph.innerHTML = '<div class="empty">No connectors match this signal and module filter.</div>';
+        graphView = null;
+        return;
+      }
+      const edges = summarizeEdges(rows);
+      const modules = summarizeModules(rows);
+      const { positions, height } = layoutNodes(rows);
+      const width = 940;
+      const maxCount = Math.max(...edges.map((edge) => edge.count), 1);
+      const edgeSvg = edges.map((edge) => {
+        const a = positions.get(edge.source);
+        const b = positions.get(edge.target);
+        const strokeWidth = 0.25 + Math.min(0.75, 0.75 * edge.count / maxCount);
+        const labelX = (a.x + b.x) / 2;
+        const labelY = (a.y + b.y) / 2 - 4;
+        const title = edgeExplanation(edge);
+        return `
+          <path class="edge" data-tip="${escapeText(title)}" d="M ${a.x + 86} ${a.y} C ${a.x + 170} ${a.y}, ${b.x - 170} ${b.y}, ${b.x - 86} ${b.y}"
+            stroke-width="${strokeWidth.toFixed(2)}" marker-end="url(#arrow)"></path>
+          <text class="edge-label" data-tip="${escapeText(title)}" x="${labelX}" y="${labelY}" text-anchor="middle">${edge.count}</text>`;
+      }).join('');
+      const nodeSvg = [...positions.entries()].map(([name, pos]) => {
+        const shortName = name.length > 24 ? `${name.slice(0, 21)}...` : name;
+        const title = moduleExplanation(modules.get(name));
+        return `
+          <g class="node" data-tip="${escapeText(title)}" transform="translate(${pos.x - 86}, ${pos.y - 16})">
+            <rect width="172" height="32"></rect>
+            <text x="86" y="20" text-anchor="middle">${escapeText(shortName)}</text>
+          </g>`;
+      }).join('');
+      graph.innerHTML = `
+        <div class="zoom-help">Wheel to zoom · drag to pan</div>
+        <svg id="signalGraphSvg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Selected signal flow graph">
+          <defs>
+            <marker id="arrow" markerWidth="5" markerHeight="5" refX="4.4" refY="2" orient="auto">
+              <path d="M0,0 L0,4 L4.8,2 z" fill="#657786"></path>
+            </marker>
+          </defs>
+          ${edgeSvg}
+          ${nodeSvg}
+        </svg>`;
+      graphView = { x: 0, y: 0, width, height, baseWidth: width, baseHeight: height };
+      applyGraphViewBox();
+      bindGraphTooltips();
+    }
+
+    function showTooltip(text, event) {
+      if (!text) return;
+      tooltip.textContent = text;
+      tooltip.style.display = 'block';
+      moveTooltip(event);
+    }
+
+    function moveTooltip(event) {
+      if (tooltip.style.display !== 'block') return;
+      const margin = 14;
+      const rect = tooltip.getBoundingClientRect();
+      let left = event.clientX + margin;
+      let top = event.clientY + margin;
+      if (left + rect.width > window.innerWidth - 8) left = event.clientX - rect.width - margin;
+      if (top + rect.height > window.innerHeight - 8) top = event.clientY - rect.height - margin;
+      tooltip.style.left = `${Math.max(8, left)}px`;
+      tooltip.style.top = `${Math.max(8, top)}px`;
+    }
+
+    function hideTooltip() {
+      tooltip.style.display = 'none';
+    }
+
+    function bindGraphTooltips() {
+      graph.querySelectorAll('[data-tip]').forEach((element) => {
+        element.addEventListener('pointerenter', (event) => showTooltip(element.dataset.tip, event));
+        element.addEventListener('pointermove', moveTooltip);
+        element.addEventListener('pointerleave', hideTooltip);
+      });
+    }
+
+    function graphSvg() {
+      return document.getElementById('signalGraphSvg');
+    }
+
+    function applyGraphViewBox() {
+      const svg = graphSvg();
+      if (!svg || !graphView) return;
+      svg.setAttribute('viewBox', `${graphView.x} ${graphView.y} ${graphView.width} ${graphView.height}`);
+    }
+
+    function clampGraphView() {
+      if (!graphView) return;
+      graphView.width = Math.max(graphView.baseWidth * 0.08, Math.min(graphView.baseWidth * 3, graphView.width));
+      graphView.height = Math.max(graphView.baseHeight * 0.08, Math.min(graphView.baseHeight * 3, graphView.height));
+    }
+
+    function zoomGraphAt(event) {
+      const svg = graphSvg();
+      if (!svg || !graphView) return;
+      event.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      const rx = (event.clientX - rect.left) / Math.max(rect.width, 1);
+      const ry = (event.clientY - rect.top) / Math.max(rect.height, 1);
+      const pointerX = graphView.x + rx * graphView.width;
+      const pointerY = graphView.y + ry * graphView.height;
+      const zoomFactor = event.deltaY < 0 ? 0.86 : 1.16;
+      graphView.width *= zoomFactor;
+      graphView.height *= zoomFactor;
+      clampGraphView();
+      graphView.x = pointerX - rx * graphView.width;
+      graphView.y = pointerY - ry * graphView.height;
+      applyGraphViewBox();
+    }
+
+    function startPan(event) {
+      if (!graphView || !graphSvg()) return;
+      panStart = { clientX: event.clientX, clientY: event.clientY, x: graphView.x, y: graphView.y };
+      graph.setPointerCapture?.(event.pointerId);
+    }
+
+    function movePan(event) {
+      const svg = graphSvg();
+      if (!panStart || !graphView || !svg) return;
+      const rect = svg.getBoundingClientRect();
+      const dx = (event.clientX - panStart.clientX) * graphView.width / Math.max(rect.width, 1);
+      const dy = (event.clientY - panStart.clientY) * graphView.height / Math.max(rect.height, 1);
+      graphView.x = panStart.x - dx;
+      graphView.y = panStart.y - dy;
+      applyGraphViewBox();
+    }
+
+    function endPan(event) {
+      panStart = null;
+      if (event?.pointerId !== undefined) graph.releasePointerCapture?.(event.pointerId);
+    }
+
+    function renderTable(rows) {
+      const limit = 1000;
+      const visible = rows.slice(0, limit);
+      rowsBody.innerHTML = visible.map((row) => `
+        <tr>
+          <td>${escapeText(row.source_component)}</td>
+          <td>${escapeText(row.source_port)}</td>
+          <td>${escapeText(row.matchedSignals.join(', '))}</td>
+          <td>${escapeText(row.target_port)}</td>
+          <td>${escapeText(row.target_component)}</td>
+          <td>${escapeText(row.connector)}</td>
+          <td>${escapeText(row.connector_type)}</td>
+        </tr>`).join('');
+      if (rows.length > limit) {
+        rowsBody.insertAdjacentHTML('beforeend',
+          `<tr><td colspan="7">Showing first ${limit} of ${rows.length} matching rows. Narrow with the module filter.</td></tr>`);
+      }
+    }
+
+    function renderSelectedSignals() {
+      if (!SELECTED_SIGNALS.size && !SELECTED_MODULES.size) {
+        selectedMetric.textContent = 'None';
+        moduleMetric.textContent = '0';
+        connectionMetric.textContent = '0';
+        rowsBody.innerHTML = '';
+        graph.innerHTML = '<div class="empty">Select one or more signals or modules from the left pane.</div>';
+        graphView = null;
+        return;
+      }
+      const rows = rowsForSelection(SELECTED_SIGNALS, SELECTED_MODULES).map((row) => ({
+        ...row,
+        matchedSignals: SELECTED_SIGNALS.size ? matchingSignals(row, SELECTED_SIGNALS) : row.signals
+      }));
+      const modules = new Set();
+      rows.forEach((row) => {
+        modules.add(row.source_component);
+        modules.add(row.target_component);
+      });
+      selectedMetric.textContent = selectionLabel(SELECTED_SIGNALS);
+      moduleMetric.textContent = modules.size;
+      connectionMetric.textContent = rows.length;
+      renderGraph(rows);
+      renderTable(rows);
+    }
+
+    arxmlFile.addEventListener('change', async () => {
+      const file = arxmlFile.files?.[0];
+      if (!file) return;
+      try {
+        await loadConnectionsFromArxml(file);
+      } catch (error) {
+        graph.innerHTML = `<div class="empty">${escapeText(error.message)}</div>`;
+      }
+    });
+    document.getElementById('addSignal').addEventListener('click', () => addSignal(signalInput.value));
+    document.getElementById('clearSignals').addEventListener('click', () => {
+      SELECTED_SIGNALS.clear();
+      renderSelectedSignalChips();
+      renderSelectedSignals();
+    });
+    document.getElementById('addModule').addEventListener('click', () => addModule(moduleInput.value));
+    document.getElementById('clearModules').addEventListener('click', () => {
+      SELECTED_MODULES.clear();
+      renderSelectedModuleChips();
+      renderSelectedSignals();
+    });
+    signalInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') addSignal(signalInput.value);
+    });
+    moduleInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') addModule(moduleInput.value);
+    });
+    graph.addEventListener('wheel', zoomGraphAt, { passive: false });
+    graph.addEventListener('pointerdown', startPan);
+    graph.addEventListener('pointermove', movePan);
+    graph.addEventListener('pointerup', endPan);
+    graph.addEventListener('pointercancel', endPan);
+    graph.addEventListener('pointerleave', endPan);
+  </script>
+</body>
+</html>

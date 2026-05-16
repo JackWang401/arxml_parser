@@ -1,0 +1,5 @@
+*.arxml
+*.7z
+.DS_Store
+.pycache/
+arxml_signal_flow_out/
