@@ -636,6 +636,192 @@ def write_module_signals_xlsx(
     return len(rows)
 
 
+def signal_trace_rows(connections: Sequence[Dict[str, str]], signal_names: Sequence[str]) -> List[Dict[str, str]]:
+    selected = {name for name in signal_names if name}
+    rows: List[Dict[str, str]] = []
+    for row in connections:
+        signals = [item.strip() for item in row["signal_data_element"].split(",") if item.strip()]
+        for signal in signals or ["(unknown)"]:
+            if signal not in selected:
+                continue
+            rows.append(
+                {
+                    "signal_data_element": signal,
+                    "source_component": row["source_component"],
+                    "source_port": row["source_port"],
+                    "target_component": row["target_component"],
+                    "target_port": row["target_port"],
+                    "connector": row["connector"],
+                    "connector_type": row["connector_type"],
+                    "source_ref": row["source_ref"],
+                    "target_ref": row["target_ref"],
+                }
+            )
+    return rows
+
+
+def write_signal_traces_xlsx(
+    connections: Sequence[Dict[str, str]],
+    signal_names: Sequence[str],
+    output_path: Path,
+) -> int:
+    """Write a real XLSX workbook for selected signal source/destination traces."""
+    rows = signal_trace_rows(connections, signal_names)
+    selected_label = ", ".join(signal_names[:3])
+    if len(signal_names) > 3:
+        selected_label += f" +{len(signal_names) - 3} more"
+
+    fieldnames = [
+        "signal_data_element",
+        "source_component",
+        "source_port",
+        "target_component",
+        "target_port",
+        "connector",
+        "connector_type",
+        "source_ref",
+        "target_ref",
+    ]
+    headers = {
+        "signal_data_element": "Signal / Data Element",
+        "source_component": "Source Component",
+        "source_port": "Source Port",
+        "target_component": "Target Component",
+        "target_port": "Target Port",
+        "connector": "Connector",
+        "connector_type": "Connector Type",
+        "source_ref": "Source Port Ref",
+        "target_ref": "Target Port Ref",
+    }
+
+    def cell(ref: str, value: str, style: int = 0) -> str:
+        style_attr = f' s="{style}"' if style else ""
+        escaped = html.escape(value or "")
+        return f'<c r="{ref}" t="inlineStr"{style_attr}><is><t>{escaped}</t></is></c>'
+
+    def trace_worksheet() -> str:
+        widths = [28, 24, 5, 36, 5, 24, 28]
+        cols = "".join(
+            f'<col min="{index}" max="{index}" width="{width}" customWidth="1"/>'
+            for index, width in enumerate(widths, start=1)
+        )
+        sheet_rows = [
+            '<row r="1">' + cell("A1", f"Signal Source / Destination Trace: {selected_label}", 2) + "</row>",
+            '<row r="3">'
+            + cell("A3", "Source", 3)
+            + cell("D3", "Signal", 4)
+            + cell("F3", "Destination", 5)
+            + "</row>",
+            '<row r="4">'
+            + cell("A4", "Source Component", 1)
+            + cell("B4", "Source Port", 1)
+            + cell("C4", "", 6)
+            + cell("D4", "Signal / Data Element", 1)
+            + cell("E4", "", 6)
+            + cell("F4", "Target Port", 1)
+            + cell("G4", "Target Component", 1)
+            + "</row>",
+        ]
+        for row_index, trace_row in enumerate(rows, start=5):
+            cells = [
+                cell(f"A{row_index}", trace_row["source_component"]),
+                cell(f"B{row_index}", trace_row["source_port"]),
+                cell(f"C{row_index}", "->", 6),
+                cell(f"D{row_index}", trace_row["signal_data_element"], 4),
+                cell(f"E{row_index}", "->", 6),
+                cell(f"F{row_index}", trace_row["target_port"]),
+                cell(f"G{row_index}", trace_row["target_component"]),
+            ]
+            sheet_rows.append(f'<row r="{row_index}">{"".join(cells)}</row>')
+
+        return f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  <cols>{cols}</cols>
+  <sheetData>{"".join(sheet_rows)}</sheetData>
+  <mergeCells count="3">
+    <mergeCell ref="A1:G1"/>
+    <mergeCell ref="A3:B3"/>
+    <mergeCell ref="F3:G3"/>
+  </mergeCells>
+</worksheet>"""
+
+    def detail_worksheet() -> str:
+        final_column = xlsx_col_name(len(fieldnames))
+        widths = [36, 26, 24, 26, 24, 28, 26, 54, 54]
+        cols = "".join(
+            f'<col min="{index}" max="{index}" width="{width}" customWidth="1"/>'
+            for index, width in enumerate(widths, start=1)
+        )
+        sheet_data: List[str] = []
+        header_cells = [
+            cell(f"{xlsx_col_name(index)}1", headers[field], 1)
+            for index, field in enumerate(fieldnames, start=1)
+        ]
+        sheet_data.append(f'<row r="1">{"".join(header_cells)}</row>')
+        for row_index, trace_row in enumerate(rows, start=2):
+            cells = [
+                cell(f"{xlsx_col_name(col_index)}{row_index}", trace_row.get(field, ""))
+                for col_index, field in enumerate(fieldnames, start=1)
+            ]
+            sheet_data.append(f'<row r="{row_index}">{"".join(cells)}</row>')
+        row_count = max(len(rows) + 1, 1)
+        return f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  <cols>{cols}</cols>
+  <sheetData>{"".join(sheet_data)}</sheetData>
+  <autoFilter ref="A1:{final_column}{row_count}"/>
+</worksheet>"""
+
+    files = {
+        "[Content_Types].xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>""",
+        "_rels/.rels": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>""",
+        "xl/workbook.xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Signal Trace" sheetId="1" r:id="rId1"/>
+    <sheet name="All" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>""",
+        "xl/_rels/workbook.xml.rels": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>""",
+        "xl/styles.xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="15"/><color rgb="FF17324D"/><name val="Calibri"/></font><font><b/><sz val="12"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
+  <fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9EAF7"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF5B8DB8"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17324D"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF6B9F7A"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEAF2F8"/><bgColor indexed="64"/></patternFill></fill></fills>
+  <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFB7C9D6"/></left><right style="thin"><color rgb="FFB7C9D6"/></right><top style="thin"><color rgb="FFB7C9D6"/></top><bottom style="thin"><color rgb="FFB7C9D6"/></bottom><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="1" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""",
+        "xl/worksheets/sheet1.xml": trace_worksheet(),
+        "xl/worksheets/sheet2.xml": detail_worksheet(),
+    }
+    with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as workbook_zip:
+        for filename, content in files.items():
+            workbook_zip.writestr(filename, content)
+    return len(rows)
+
+
 def aggregate_edges(connections: Sequence[Dict[str, str]]) -> Dict[Tuple[str, str], List[Dict[str, str]]]:
     edges: DefaultDict[Tuple[str, str], List[Dict[str, str]]] = defaultdict(list)
     for row in connections:
@@ -1284,6 +1470,16 @@ def parse_args() -> argparse.Namespace:
         "--module-excel",
         help="Optional output path for --module Excel export. Defaults to OUT_DIR/<arxml>_<module>_signals.xlsx.",
     )
+    parser.add_argument(
+        "--signal",
+        action="append",
+        default=[],
+        help="Optional signal/data-element name to export source/destination traces. Repeat for multiple signals.",
+    )
+    parser.add_argument(
+        "--signals-excel",
+        help="Optional output path for --signal Excel export. Defaults to OUT_DIR/<arxml>_signal_traces.xlsx.",
+    )
     return parser.parse_args()
 
 
@@ -1328,6 +1524,17 @@ def main() -> int:
         outputs.append(module_excel_path)
         if module_row_count == 0:
             print(f"Warning: no input/output signal rows found for module: {args.module}")
+
+    if args.signal:
+        safe_signal = "signal_traces" if len(args.signal) > 1 else "".join(
+            ch if ch.isalnum() or ch in "._-" else "_" for ch in args.signal[0]
+        )
+        signals_excel_path = Path(args.signals_excel) if args.signals_excel else out_dir / f"{base}_{safe_signal}.xlsx"
+        signals_excel_path.parent.mkdir(parents=True, exist_ok=True)
+        signal_row_count = write_signal_traces_xlsx(connections, args.signal, signals_excel_path)
+        outputs.append(signals_excel_path)
+        if signal_row_count == 0:
+            print(f"Warning: no source/destination rows found for signal(s): {', '.join(args.signal)}")
 
     visual_done = False
     if args.visual in {"auto", "html", "both"}:

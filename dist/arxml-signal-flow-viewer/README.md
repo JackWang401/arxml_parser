@@ -10,6 +10,8 @@ Standalone browser tool for visualizing AUTOSAR ARXML signal flow.
 - Shows only related module-to-module paths.
 - Exports a selected module's input and output signals to a formatted `.xlsx`
   workbook, including source and target ports.
+- Exports selected signal source/destination traces to a formatted `.xlsx`
+  workbook.
 - Supports wheel zoom, drag pan, and hover explanations for modules/arrows.
 
 No server, internet access, Python package, or ARXML upload is required.
@@ -22,6 +24,11 @@ To export one module's signals, select exactly one module or type the module
 name, then click **Export Module Signals to Excel**. The workbook contains
 an architecture-style first sheet plus separate `Inputs`, `Outputs`, and `All`
 detail sheets.
+
+To export source and destination paths for specific signals, select one or more
+signals or type a signal name, then click **Export Selected Signal
+Sources/Destinations**. The workbook contains a `Signal Trace` architecture-style
+sheet plus an `All` detail sheet.
 
 Recommended browsers:
 
