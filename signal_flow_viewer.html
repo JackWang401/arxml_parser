@@ -234,6 +234,9 @@
         <button id="addModule">Add Module</button>
       </div>
       <div class="control">
+        <button id="exportModuleSignals" class="secondary-button">Export Module Signals to Excel</button>
+      </div>
+      <div class="control">
         <label>Selected Modules</label>
         <div id="selectedModules" class="selected-list"></div>
       </div>
@@ -482,7 +485,9 @@
         target_port: target.port || '(unknown)',
         target_component: target.component || '(unknown)',
         connector,
-        connector_type: connectorType
+        connector_type: connectorType,
+        source_ref: source.ref || '',
+        target_ref: target.ref || ''
       };
     }
 
@@ -1018,6 +1023,286 @@
       renderTable(rows);
     }
 
+    function excelXmlEscape(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'
+      }[ch]));
+    }
+
+    function moduleSignalExportRows(module) {
+      const rows = [];
+      for (const row of CONNECTIONS) {
+        const isSource = row.source_component === module;
+        const isTarget = row.target_component === module;
+        if (!isSource && !isTarget) continue;
+        const direction = isSource && isTarget ? 'Internal' : (isSource ? 'Output' : 'Input');
+        for (const signal of row.signals.length ? row.signals : ['(unknown)']) {
+          rows.push({
+            direction,
+            signal_data_element: signal,
+            source_component: row.source_component,
+            source_port: row.source_port,
+            target_component: row.target_component,
+            target_port: row.target_port,
+            connector: row.connector,
+            connector_type: row.connector_type,
+            source_ref: row.source_ref || '',
+            target_ref: row.target_ref || ''
+          });
+        }
+      }
+      return rows;
+    }
+
+    function selectedModuleForExport() {
+      if (SELECTED_MODULES.size === 1) return [...SELECTED_MODULES][0];
+      const typed = moduleInput.value.trim();
+      if (typed) return typed;
+      return '';
+    }
+
+    function columnName(index) {
+      let name = '';
+      while (index > 0) {
+        const remainder = (index - 1) % 26;
+        name = String.fromCharCode(65 + remainder) + name;
+        index = Math.floor((index - 1) / 26);
+      }
+      return name;
+    }
+
+    function worksheetXml(rows) {
+      const columns = [
+        ['direction', 'Direction'],
+        ['signal_data_element', 'Signal / Data Element'],
+        ['source_component', 'Source Component'],
+        ['source_port', 'Source Port'],
+        ['target_component', 'Target Component'],
+        ['target_port', 'Target Port'],
+        ['connector', 'Connector'],
+        ['connector_type', 'Connector Type'],
+        ['source_ref', 'Source Port Ref'],
+        ['target_ref', 'Target Port Ref']
+      ];
+      const xlsxCell = (ref, value, style = 0) => {
+        const styleAttr = style ? ` s="${style}"` : '';
+        return `<c r="${ref}" t="inlineStr"${styleAttr}><is><t>${excelXmlEscape(value)}</t></is></c>`;
+      };
+      const widths = [14, 34, 24, 24, 24, 24, 28, 26, 54, 54];
+      const cols = widths.map((width, index) =>
+        `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`
+      ).join('');
+      const header = columns.map(([, label], index) => xlsxCell(`${columnName(index + 1)}1`, label, 1)).join('');
+      const body = rows.map((row, rowIndex) => {
+        const cells = columns.map(([key], colIndex) =>
+          xlsxCell(`${columnName(colIndex + 1)}${rowIndex + 2}`, row[key])
+        ).join('');
+        return `<row r="${rowIndex + 2}">${cells}</row>`;
+      }).join('');
+      const finalColumn = columnName(columns.length);
+      const rowCount = Math.max(rows.length + 1, 1);
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  <cols>${cols}</cols>
+  <sheetData><row r="1">${header}</row>${body}</sheetData>
+  <autoFilter ref="A1:${finalColumn}${rowCount}"/>
+</worksheet>`;
+    }
+
+    function architectureWorksheetXml(module, inputs, outputs) {
+      const xlsxCell = (ref, value, style = 0) => {
+        const styleAttr = style ? ` s="${style}"` : '';
+        return `<c r="${ref}" t="inlineStr"${styleAttr}><is><t>${excelXmlEscape(value)}</t></is></c>`;
+      };
+      const widths = [26, 24, 34, 5, 30, 5, 34, 24, 26];
+      const cols = widths.map((width, index) =>
+        `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`
+      ).join('');
+      const rows = [
+        `<row r="1">${xlsxCell('A1', `Software Architecture View: ${module}`, 2)}</row>`,
+        `<row r="3">${xlsxCell('A3', 'Input Signals', 3)}${xlsxCell('E3', module, 4)}${xlsxCell('G3', 'Output Signals', 5)}</row>`,
+        `<row r="4">${xlsxCell('A4', 'Source Component', 1)}${xlsxCell('B4', 'Source Port', 1)}${xlsxCell('C4', 'Signal / Data Element', 1)}${xlsxCell('D4', '', 6)}${xlsxCell('E4', '', 4)}${xlsxCell('F4', '', 6)}${xlsxCell('G4', 'Signal / Data Element', 1)}${xlsxCell('H4', 'Target Port', 1)}${xlsxCell('I4', 'Target Component', 1)}</row>`
+      ];
+      const maxRows = Math.max(inputs.length, outputs.length, 1);
+      for (let index = 0; index < maxRows; index += 1) {
+        const rowIndex = index + 5;
+        const input = inputs[index] || {};
+        const output = outputs[index] || {};
+        const cells = [
+          xlsxCell(`A${rowIndex}`, input.source_component || ''),
+          xlsxCell(`B${rowIndex}`, input.source_port || ''),
+          xlsxCell(`C${rowIndex}`, input.signal_data_element || ''),
+          xlsxCell(`D${rowIndex}`, input.direction ? '<-' : '', input.direction ? 6 : 0),
+          xlsxCell(`E${rowIndex}`, input.direction || output.direction ? module : '', 4),
+          xlsxCell(`F${rowIndex}`, output.direction ? '->' : '', output.direction ? 6 : 0),
+          xlsxCell(`G${rowIndex}`, output.signal_data_element || ''),
+          xlsxCell(`H${rowIndex}`, output.target_port || ''),
+          xlsxCell(`I${rowIndex}`, output.target_component || '')
+        ];
+        rows.push(`<row r="${rowIndex}">${cells.join('')}</row>`);
+      }
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  <cols>${cols}</cols>
+  <sheetData>${rows.join('')}</sheetData>
+  <mergeCells count="4">
+    <mergeCell ref="A1:I1"/>
+    <mergeCell ref="A3:C3"/>
+    <mergeCell ref="E3:E4"/>
+    <mergeCell ref="G3:I3"/>
+  </mergeCells>
+</worksheet>`;
+    }
+
+    function crc32(bytes) {
+      if (!crc32.table) {
+        crc32.table = new Uint32Array(256);
+        for (let i = 0; i < 256; i += 1) {
+          let c = i;
+          for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+          crc32.table[i] = c >>> 0;
+        }
+      }
+      let crc = 0xffffffff;
+      for (const byte of bytes) crc = crc32.table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+      return (crc ^ 0xffffffff) >>> 0;
+    }
+
+    function u16(value) {
+      return [value & 0xff, (value >>> 8) & 0xff];
+    }
+
+    function u32(value) {
+      return [value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff];
+    }
+
+    function concatBytes(parts) {
+      const total = parts.reduce((sum, part) => sum + part.length, 0);
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const part of parts) {
+        out.set(part, offset);
+        offset += part.length;
+      }
+      return out;
+    }
+
+    function zipStore(files) {
+      const encoder = new TextEncoder();
+      const localParts = [];
+      const centralParts = [];
+      let offset = 0;
+      for (const [name, text] of Object.entries(files)) {
+        const nameBytes = encoder.encode(name);
+        const data = encoder.encode(text);
+        const crc = crc32(data);
+        const localHeader = new Uint8Array([
+          ...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0),
+          ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(nameBytes.length), ...u16(0),
+          ...nameBytes
+        ]);
+        localParts.push(localHeader, data);
+        centralParts.push(new Uint8Array([
+          ...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0),
+          ...u32(crc), ...u32(data.length), ...u32(data.length), ...u16(nameBytes.length), ...u16(0),
+          ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(offset), ...nameBytes
+        ]));
+        offset += localHeader.length + data.length;
+      }
+      const centralStart = offset;
+      const central = concatBytes(centralParts);
+      const end = new Uint8Array([
+        ...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(centralParts.length), ...u16(centralParts.length),
+        ...u32(central.length), ...u32(centralStart), ...u16(0)
+      ]);
+      return concatBytes([...localParts, central, end]);
+    }
+
+    function workbookXlsx(module, rows) {
+      const inputs = rows.filter((row) => row.direction === 'Input' || row.direction === 'Internal');
+      const outputs = rows.filter((row) => row.direction === 'Output' || row.direction === 'Internal');
+      return zipStore({
+        '[Content_Types].xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`,
+        '_rels/.rels': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`,
+        'xl/workbook.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Architecture" sheetId="1" r:id="rId1"/>
+    <sheet name="Inputs" sheetId="2" r:id="rId2"/>
+    <sheet name="Outputs" sheetId="3" r:id="rId3"/>
+    <sheet name="All" sheetId="4" r:id="rId4"/>
+  </sheets>
+</workbook>`,
+        'xl/_rels/workbook.xml.rels': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/>
+  <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`,
+        'xl/styles.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="15"/><color rgb="FF17324D"/><name val="Calibri"/></font><font><b/><sz val="12"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
+  <fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9EAF7"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF5B8DB8"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17324D"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF6B9F7A"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEAF2F8"/><bgColor indexed="64"/></patternFill></fill></fills>
+  <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFB7C9D6"/></left><right style="thin"><color rgb="FFB7C9D6"/></right><top style="thin"><color rgb="FFB7C9D6"/></top><bottom style="thin"><color rgb="FFB7C9D6"/></bottom><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="1" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`,
+        'xl/worksheets/sheet1.xml': architectureWorksheetXml(module, inputs, outputs),
+        'xl/worksheets/sheet2.xml': worksheetXml(inputs),
+        'xl/worksheets/sheet3.xml': worksheetXml(outputs),
+        'xl/worksheets/sheet4.xml': worksheetXml(rows)
+      });
+    }
+
+    function exportModuleSignals() {
+      const module = selectedModuleForExport();
+      if (!module) {
+        graph.innerHTML = '<div class="empty">Select exactly one module, or type a module name, before exporting.</div>';
+        return;
+      }
+      if (!MODULES.includes(module)) {
+        graph.innerHTML = `<div class="empty">Module not found: ${escapeText(module)}</div>`;
+        return;
+      }
+      const rows = moduleSignalExportRows(module);
+      if (!rows.length) {
+        graph.innerHTML = `<div class="empty">No input or output signal rows found for ${escapeText(module)}.</div>`;
+        return;
+      }
+      const safeModule = module.replace(/[^a-z0-9._-]+/gi, '_').replace(/^_+|_+$/g, '') || 'module';
+      const blob = new Blob([workbookXlsx(module, rows)], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `${safeModule}_signals.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      URL.revokeObjectURL(link.href);
+      link.remove();
+    }
+
     arxmlFile.addEventListener('change', async () => {
       const file = arxmlFile.files?.[0];
       if (!file) return;
@@ -1034,6 +1319,7 @@
       renderSelectedSignals();
     });
     document.getElementById('addModule').addEventListener('click', () => addModule(moduleInput.value));
+    document.getElementById('exportModuleSignals').addEventListener('click', exportModuleSignals);
     document.getElementById('clearModules').addEventListener('click', () => {
       SELECTED_MODULES.clear();
       renderSelectedModuleChips();

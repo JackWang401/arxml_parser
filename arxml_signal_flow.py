@@ -22,6 +22,7 @@ import html
 import json
 import math
 import os
+import zipfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -410,6 +411,229 @@ def write_connections_csv(connections: Sequence[Dict[str, str]], output_path: Pa
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(connections)
+
+
+def module_signal_rows(connections: Sequence[Dict[str, str]], module_name: str) -> List[Dict[str, str]]:
+    rows: List[Dict[str, str]] = []
+    for row in connections:
+        is_source = row["source_component"] == module_name
+        is_target = row["target_component"] == module_name
+        if not is_source and not is_target:
+            continue
+
+        if is_source and is_target:
+            direction = "Internal"
+        elif is_source:
+            direction = "Output"
+        else:
+            direction = "Input"
+
+        signals = [item.strip() for item in row["signal_data_element"].split(",") if item.strip()]
+        for signal in signals or ["(unknown)"]:
+            rows.append(
+                {
+                    "module": module_name,
+                    "direction": direction,
+                    "signal_data_element": signal,
+                    "source_component": row["source_component"],
+                    "source_port": row["source_port"],
+                    "target_component": row["target_component"],
+                    "target_port": row["target_port"],
+                    "connector": row["connector"],
+                    "connector_type": row["connector_type"],
+                    "source_ref": row["source_ref"],
+                    "target_ref": row["target_ref"],
+                }
+            )
+    return rows
+
+
+def xlsx_col_name(index: int) -> str:
+    name = ""
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        name = chr(65 + remainder) + name
+    return name
+
+
+def write_module_signals_xlsx(
+    connections: Sequence[Dict[str, str]],
+    module_name: str,
+    output_path: Path,
+) -> int:
+    """Write a real XLSX workbook for one module's input/output signals."""
+    rows = module_signal_rows(connections, module_name)
+    fieldnames = [
+        "direction",
+        "signal_data_element",
+        "source_component",
+        "source_port",
+        "target_component",
+        "target_port",
+        "connector",
+        "connector_type",
+        "source_ref",
+        "target_ref",
+    ]
+    headers = {
+        "direction": "Direction",
+        "signal_data_element": "Signal / Data Element",
+        "source_component": "Source Component",
+        "source_port": "Source Port",
+        "target_component": "Target Component",
+        "target_port": "Target Port",
+        "connector": "Connector",
+        "connector_type": "Connector Type",
+        "source_ref": "Source Port Ref",
+        "target_ref": "Target Port Ref",
+    }
+
+    def cell(ref: str, value: str, style: int = 0) -> str:
+        style_attr = f' s="{style}"' if style else ""
+        escaped = html.escape(value or "")
+        return f'<c r="{ref}" t="inlineStr"{style_attr}><is><t>{escaped}</t></is></c>'
+
+    def architecture_worksheet() -> str:
+        max_rows = max(len(inputs), len(outputs), 1)
+        widths = [26, 24, 34, 5, 30, 5, 34, 24, 26]
+        cols = "".join(
+            f'<col min="{index}" max="{index}" width="{width}" customWidth="1"/>'
+            for index, width in enumerate(widths, start=1)
+        )
+        sheet_rows = [
+            '<row r="1">' + cell("A1", f"Software Architecture View: {module_name}", 2) + "</row>",
+            '<row r="3">'
+            + cell("A3", "Input Signals", 3)
+            + cell("E3", module_name, 4)
+            + cell("G3", "Output Signals", 5)
+            + "</row>",
+            '<row r="4">'
+            + cell("A4", "Source Component", 1)
+            + cell("B4", "Source Port", 1)
+            + cell("C4", "Signal / Data Element", 1)
+            + cell("D4", "", 6)
+            + cell("E4", "", 4)
+            + cell("F4", "", 6)
+            + cell("G4", "Signal / Data Element", 1)
+            + cell("H4", "Target Port", 1)
+            + cell("I4", "Target Component", 1)
+            + "</row>",
+        ]
+        for offset in range(max_rows):
+            row_index = offset + 5
+            input_row = inputs[offset] if offset < len(inputs) else {}
+            output_row = outputs[offset] if offset < len(outputs) else {}
+            cells = [
+                cell(f"A{row_index}", input_row.get("source_component", "")),
+                cell(f"B{row_index}", input_row.get("source_port", "")),
+                cell(f"C{row_index}", input_row.get("signal_data_element", "")),
+                cell(f"D{row_index}", "<-", 6 if input_row else 0),
+                cell(f"E{row_index}", module_name if input_row or output_row else "", 4),
+                cell(f"F{row_index}", "->", 6 if output_row else 0),
+                cell(f"G{row_index}", output_row.get("signal_data_element", "")),
+                cell(f"H{row_index}", output_row.get("target_port", "")),
+                cell(f"I{row_index}", output_row.get("target_component", "")),
+            ]
+            sheet_rows.append(f'<row r="{row_index}">{"".join(cells)}</row>')
+
+        return f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  <cols>{cols}</cols>
+  <sheetData>{"".join(sheet_rows)}</sheetData>
+  <mergeCells count="4">
+    <mergeCell ref="A1:I1"/>
+    <mergeCell ref="A3:C3"/>
+    <mergeCell ref="E3:E4"/>
+    <mergeCell ref="G3:I3"/>
+  </mergeCells>
+</worksheet>"""
+
+    def worksheet(sheet_rows: Sequence[Dict[str, str]]) -> str:
+        column_count = len(fieldnames)
+        final_column = xlsx_col_name(column_count)
+        widths = [14, 34, 24, 24, 24, 24, 28, 26, 54, 54]
+        cols = "".join(
+            f'<col min="{index}" max="{index}" width="{width}" customWidth="1"/>'
+            for index, width in enumerate(widths, start=1)
+        )
+        sheet_data: List[str] = []
+        header_cells = [
+            cell(f"{xlsx_col_name(index)}1", headers[field], 1)
+            for index, field in enumerate(fieldnames, start=1)
+        ]
+        sheet_data.append(f'<row r="1">{"".join(header_cells)}</row>')
+        for row_index, sheet_row in enumerate(sheet_rows, start=2):
+            cells = [
+                cell(f"{xlsx_col_name(col_index)}{row_index}", sheet_row.get(field, ""))
+                for col_index, field in enumerate(fieldnames, start=1)
+            ]
+            sheet_data.append(f'<row r="{row_index}">{"".join(cells)}</row>')
+        row_count = max(len(sheet_rows) + 1, 1)
+        return f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  <cols>{cols}</cols>
+  <sheetData>{"".join(sheet_data)}</sheetData>
+  <autoFilter ref="A1:{final_column}{row_count}"/>
+</worksheet>"""
+
+    inputs = [row for row in rows if row["direction"] in {"Input", "Internal"}]
+    outputs = [row for row in rows if row["direction"] in {"Output", "Internal"}]
+    files = {
+        "[Content_Types].xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>""",
+        "_rels/.rels": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>""",
+        "xl/workbook.xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Architecture" sheetId="1" r:id="rId1"/>
+    <sheet name="Inputs" sheetId="2" r:id="rId2"/>
+    <sheet name="Outputs" sheetId="3" r:id="rId3"/>
+    <sheet name="All" sheetId="4" r:id="rId4"/>
+  </sheets>
+</workbook>""",
+        "xl/_rels/workbook.xml.rels": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/>
+  <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>""",
+        "xl/styles.xml": """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="15"/><color rgb="FF17324D"/><name val="Calibri"/></font><font><b/><sz val="12"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
+  <fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9EAF7"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF5B8DB8"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17324D"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF6B9F7A"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEAF2F8"/><bgColor indexed="64"/></patternFill></fill></fills>
+  <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFB7C9D6"/></left><right style="thin"><color rgb="FFB7C9D6"/></right><top style="thin"><color rgb="FFB7C9D6"/></top><bottom style="thin"><color rgb="FFB7C9D6"/></bottom><diagonal/></border></borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="1" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="2" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""",
+        "xl/worksheets/sheet1.xml": architecture_worksheet(),
+        "xl/worksheets/sheet2.xml": worksheet(inputs),
+        "xl/worksheets/sheet3.xml": worksheet(outputs),
+        "xl/worksheets/sheet4.xml": worksheet(rows),
+    }
+    with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as workbook_zip:
+        for filename, content in files.items():
+            workbook_zip.writestr(filename, content)
+    return len(rows)
 
 
 def aggregate_edges(connections: Sequence[Dict[str, str]]) -> Dict[Tuple[str, str], List[Dict[str, str]]]:
@@ -1052,6 +1276,14 @@ def parse_args() -> argparse.Namespace:
         default="auto",
         help="Visualization format. HTML is an interactive signal-filtered viewer.",
     )
+    parser.add_argument(
+        "--module",
+        help="Optional module name whose input/output signals should be exported to XLSX.",
+    )
+    parser.add_argument(
+        "--module-excel",
+        help="Optional output path for --module Excel export. Defaults to OUT_DIR/<arxml>_<module>_signals.xlsx.",
+    )
     return parser.parse_args()
 
 
@@ -1088,6 +1320,15 @@ def main() -> int:
     write_dot(connections, dot_path)
 
     outputs: List[Path] = [csv_path, dot_path]
+    if args.module:
+        safe_module = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in args.module)
+        module_excel_path = Path(args.module_excel) if args.module_excel else out_dir / f"{base}_{safe_module}_signals.xlsx"
+        module_excel_path.parent.mkdir(parents=True, exist_ok=True)
+        module_row_count = write_module_signals_xlsx(connections, args.module, module_excel_path)
+        outputs.append(module_excel_path)
+        if module_row_count == 0:
+            print(f"Warning: no input/output signal rows found for module: {args.module}")
+
     visual_done = False
     if args.visual in {"auto", "html", "both"}:
         write_builtin_html(connections, html_path, f"{base} AUTOSAR Signal Flow")
